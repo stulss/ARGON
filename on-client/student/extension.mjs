@@ -275,6 +275,7 @@ const AI_CAUSES = [
     ['WB_CLCO_TIMEOUT', 'REQUEST_TIMEOUT', 'ENGINE_TIMEOUT', 'TIMEOUT', 'ON_AI_LOGIN_TIMEOUT']],
   ['네트워크 연결 실패', '잠시 뒤 직접 다시 요청하세요.', ['NETWORK_ERROR', 'ON_AI_LOGIN_UNAVAILABLE']],
   ['취소됨', '이전 결과는 현재 결과가 아닙니다.', ['WB_CLCO_CANCELLED', 'CANCELLED', 'REQUEST_CANCELLED']],
+  ['근거 부족·형식 불일치', '선택한 기록의 근거·규칙을 확인하세요.', ['ON_AI_INVALID_INPUT', 'ON_AI_INVALID_OUTPUT']],
   ['쓸 수 있는 모델 없음', '담당자에게 모델 허용 설정 확인을 요청하세요.', ['ON_AI_MODEL_LIST_EMPTY', 'MODEL_NOT_CONFIGURED']],
 ];
 
@@ -399,23 +400,80 @@ export function createStudentView() {
     renderExplanation({ event, explanation }) {
       const root = document.createElement('div');
       const add = (text, className) => root.append(textElement('p', text, className));
+      const heading = (text) => root.append(textElement('h4', text));
       const status = explanation?.status;
       if (Object.hasOwn(MODE_NOTES, explanation?.mode)) add(MODE_NOTES[explanation.mode], 'muted');
 
+      // 실패는 event 가 null 이어도 이유를 먼저 보여 준다.
+      if (status === 'error') {
+        add('AI 설명 실패', 'state state-error');
+        for (const line of aiErrorLines(explanation.error)) add(line);
+        add('기록은 그대로입니다.');
+        return root;
+      }
+      if (!event) {
+        add('보안 기록에서 기록을 먼저 고르세요.');
+        return root;
+      }
       if (status === 'idle') {
         add('AI 사건 설명 요청 전입니다.');
-      } else if (status === 'loading') {
-        add('AI 사건 설명 요청 중', 'state state-loading');
-      } else if (status === 'ok' && event?.id && explanation.data?.summary) {
-        root.setAttribute('data-student-explanation-event', event.id);
-        add(`사건 ID: ${event.id}`);
-        add(`AI 설명 요약: ${explanation.data.summary}`);
-      } else if (status === 'error') {
-        add('AI 사건 설명 실패', 'state state-error');
-        for (const line of aiErrorLines(explanation.error)) add(line);
-        add('기록은 그대로 유지됩니다.');
-      } else {
-        add('AI 사건 설명 확인 불가', 'state state-error');
+        return root;
+      }
+      if (status === 'loading') {
+        add('AI 설명 요청 중', 'state state-loading');
+        return root;
+      }
+      const data = explanation?.data;
+      if (status !== 'ok' || !data?.summary) {
+        add('AI 설명 확인 불가: 표시할 설명 자료가 없습니다.', 'state state-error');
+        add('기록은 그대로입니다.');
+        return root;
+      }
+      if (data.executed !== false || data.requiresHumanConfirmation !== true) {
+        add('AI 설명을 사용할 수 없습니다. 조치를 이미 실행했다고 답했거나 사람 확인 조건이 없는 설명입니다.', 'state state-error');
+        add('기록은 그대로입니다.');
+        return root;
+      }
+
+      // 인용한 근거 ID 는 선택한 기록의 근거에 있어야 한다. 없는 ID 는 만들어 맞추지 않는다.
+      const evidence = new Map((event.evidence ?? []).map((item) => [item.id, item.text]));
+      const proposals = data.proposals ?? [];
+      const cited = (ids) => Array.isArray(ids) && ids.length > 0 && ids.every((id) => evidence.has(id));
+      if (!cited(data.evidenceIds) || !proposals.every((item) => cited(item.evidenceIds))) {
+        add('AI 설명을 사용할 수 없습니다. 근거가 맞지 않습니다(선택한 기록에 없는 근거 ID이거나 근거가 없습니다).', 'state state-error');
+        add('기록은 그대로입니다.');
+        return root;
+      }
+
+      root.setAttribute('data-student-explanation-event', event.id);
+      add(`사건 ID: ${event.id}`);
+      heading('AI 설명(참고용)');
+      add(data.summary);
+
+      heading('근거');
+      for (const id of data.evidenceIds) add(`${id} — ${evidence.get(id)}`);
+
+      heading('규칙');
+      if (event.rules?.length) for (const rule of event.rules) add(`${rule.id} — ${rule.text}`);
+      else add('없음');
+
+      heading('확인할 수 없는 상태');
+      const unknown = [['access', '접속'], ['session', '세션'], ['device', '기기']]
+        .filter(([key]) => event.state?.[key] === 'unknown');
+      if (unknown.length) for (const [, label] of unknown) add(`${label}: 확인 불가(unknown)`, 'state state-warn');
+      else add('없음');
+
+      heading('AI 제안');
+      if (!proposals.length) {
+        add(event.supportedActions?.length
+          ? 'AI가 제안한 조치가 없습니다.'
+          : '연동 시스템이 지원하는 조치가 없어 제안이 없습니다(정상).');
+      }
+      for (const proposal of proposals) {
+        add(`action: ${proposal.action}`);
+        add(`이유: ${proposal.reason}`);
+        add(`제안 근거 ID: ${proposal.evidenceIds.join(', ')}`);
+        add('사람 확인이 필요하며 실행되지 않았습니다.');
       }
       return root;
     },
