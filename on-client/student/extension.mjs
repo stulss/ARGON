@@ -477,6 +477,78 @@ export function createStudentView() {
       }
       return root;
     },
-    renderAction() { return '학생 구현 대기: 현재 사건·조치·실제 대상·사람 확인·ACK와 원천 효과·unknown을 구분하세요.'; },
+    renderAction({ status, event, actionId, target, receipt, observation, message, confirmationExpiresAt, error }) {
+      const root = document.createElement('div');
+      const add = (text, className) => root.append(textElement('p', text, className));
+      const safe = (value) => (typeof value === 'string' && value && !SECRET_PATTERN.test(value) ? value : '확인 불가');
+      const show = (label, value) => { if (value !== undefined && value !== null && value !== '') add(`${label}: ${safe(String(value))}`); };
+      const unknownResult = () => {
+        add('결과 불명(unknown)', 'state state-warn');
+        add('성공이나 효과 없음으로 판단하지 마세요. 제공 화면의 「원천 결과만 재조회」 버튼으로 결과만 다시 확인하세요.');
+      };
+
+      // 다른 사건·조치의 영수증은 현재 대상의 결과로 보여 주지 않는다.
+      if (receipt && ((receipt.eventId && receipt.eventId !== event?.id) || (receipt.actionId && receipt.actionId !== actionId))) {
+        add('조치 결과 확인 불가: 받은 영수증이 현재 사건·조치와 일치하지 않습니다.', 'state state-error');
+        unknownResult();
+        return root;
+      }
+      if (event?.id) root.setAttribute('data-student-action-event', event.id);
+      if (receipt?.requestId) root.setAttribute('data-student-action-request', receipt.requestId);
+
+      if (status === 'idle') {
+        add('아직 미실행(idle)');
+        if (message) add(safe(message));
+        add('연동 시스템이 지원하는 조치가 없는 기록에는 조치 준비 버튼이 나오지 않으며, 이것이 정상입니다.', 'muted');
+      } else if (status === 'loading') {
+        add('조치 준비 또는 결과 조회 중(loading)', 'state state-loading');
+        add('결과는 아직 확인되지 않았습니다.');
+      } else if (status === 'prepared') {
+        add('준비됨·미실행(prepared)', 'state state-warn');
+        add(`확인 기한(confirmationExpiresAt): ${safe(confirmationExpiresAt)}`);
+        add('집행하려면 대상과 조치를 읽은 뒤 제공 화면의 「대상과 조치를 확인했으며 집행합니다」 버튼을 직접 누르세요.');
+      } else if (status === 'executing') {
+        add('서버에 전달 중(executing)', 'state state-loading');
+        add('결과는 아직 확인되지 않았습니다.');
+      } else if (status === 'pending') {
+        add('서버 접수·처리 중(pending)', 'state state-loading');
+        add('접수 응답(ACK)은 효과 확인이 아닙니다. 결과는 아직 확인되지 않았습니다.');
+        add('제공 화면의 「원천 결과만 재조회」 버튼으로 결과를 확인하세요.');
+      } else if (status === 'succeeded' && observation?.effectApplied === true) {
+        add('효과 확인(succeeded)', 'state');
+        add(`관측 시각(observedAt): ${safe(observation.observedAt)}`);
+        add('effectApplied: true');
+        if (!receipt?.receiptId) add('receiptId: 확인 불가');
+      } else if (status === 'denied') {
+        add('거절(denied)', 'state state-error');
+        if (message) add(safe(message));
+      } else if (status === 'failed') {
+        add('실패(failed)', 'state state-error');
+        if (message) add(safe(message));
+      } else if (status === 'expired') {
+        add('확인 기한 지남(expired)', 'state state-warn');
+        add('이번 준비로는 집행할 수 없습니다. 조치를 다시 준비하세요.');
+      } else if (status === 'error') {
+        add('요청 처리 안 됨(error)', 'state state-error');
+      } else {
+        if (status === 'succeeded') add('받은 status는 succeeded이지만 효과 관측(effectApplied: true)이 없습니다.');
+        unknownResult();
+      }
+      if (error) {
+        add(`code: ${safe(error.code)}`);
+        add(`message: ${safe(error.message)}`);
+      }
+
+      show('사건 ID(event.id)', event?.id);
+      show('근거 ID', event?.evidence?.map((item) => item.id).join(', '));
+      show('조치(actionId)', actionId);
+      show('대상 ID(target.id)', target?.id);
+      show('대상 세대(target.generation)', target?.generation);
+      show('요청 ID(requestId)', receipt?.requestId);
+      show('영수증 ID(receiptId)', receipt?.receiptId);
+      show('버전(version)', receipt?.version);
+      add('「조치 화면 취소」는 이미 서버에 전달된 조치의 효과를 되돌리지 않습니다.', 'muted');
+      return root;
+    },
   };
 }
