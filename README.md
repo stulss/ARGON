@@ -42,10 +42,14 @@
 
 ## 빠른 실행
 
-Windows PowerShell에서 저장소 폴더를 연 뒤 실행합니다.
+Node.js 24.19.0([설치 파일](https://nodejs.org/dist/v24.19.0/node-v24.19.0-x64.msi))과 [Git](https://git-scm.com/download/win)을 설치하고 PowerShell 창을 새로 연 뒤 차례로 입력합니다. 처음이라면 [처음 실행하기](on-client/docs/STUDENT_RUNBOOK.md#0-처음-실행하기-windows)를 따라 하세요.
 
 ```powershell
-cd on-client
+git clone https://github.com/stulss/argon.git
+```
+
+```powershell
+cd argon\on-client
 ```
 
 ```powershell
