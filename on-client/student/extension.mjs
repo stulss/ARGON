@@ -289,6 +289,13 @@ function aiErrorLines(error) {
   return [`원인: ${cause}`, `code: ${safe(error?.code)}`, `message: ${safe(error?.message)}`, `안내: ${guide}`];
 }
 
+// 설치 패키지 조회 상태. 조회 실패·미조회를 '취약점 없음'으로 바꾸지 않는다.
+const SCAN_STATUS = {
+  complete: '모두 조회', partial: '일부 조회 실패', not_checked: '아직 조회 안 함(승인된 공개 조회 대상 없음 등)',
+  not_configured: '조회 준비 미완료(조회 대상 프로젝트 설정 필요)', unverifiable: 'lock 파일 확인 불가',
+};
+const PACKAGE_STATUS = { known_vulnerabilities: '알려진 항목 있음', none_found: '조회 범위에서 알려진 항목 없음', unverifiable: '조회 확인 불가' };
+
 export function createStudentView() {
   return {
     renderIdentity({ me, devices, sessions }) {
@@ -373,7 +380,55 @@ export function createStudentView() {
       );
       return root;
     },
-    renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
+    renderVulnerabilities({ status, mode, data, error }) {
+      const root = document.createElement('div');
+      const add = (text, className, parent = root) => parent.append(textElement('p', text, className));
+      const safe = (value) => (value !== undefined && value !== null && value !== '' && !SECRET_PATTERN.test(String(value)) ? String(value) : '확인 불가');
+      if (Object.hasOwn(MODE_NOTES, mode)) add(MODE_NOTES[mode], 'muted');
+
+      // 조회 전·조회 중·실패에서는 표를 그리지 않는다. 이전 결과를 현재 결과로 남기지 않는다.
+      if (status === 'idle') {
+        add('조회 전(idle)');
+        return root;
+      }
+      if (status === 'loading') {
+        add('조회 중(loading)', 'state state-loading');
+        return root;
+      }
+      if (status !== 'ok' || !data) {
+        add(`조회 실패: ${safe(error?.message)}`, 'state state-error');
+        if (error?.code) add(`code: ${safe(error.code)}`);
+        add('조회 실패는 취약점이 없다는 뜻이 아닙니다. 「설치 패키지 조회」 버튼으로 직접 다시 조회하세요.');
+        return root;
+      }
+
+      const label = Object.hasOwn(SCAN_STATUS, data.status) ? SCAN_STATUS[data.status] : '조회 상태 확인 불가';
+      add(`전체 조회 상태: ${label} (${safe(data.status)})`, data.status === 'complete' ? 'state' : 'state state-warn');
+      for (const [key, value] of [['code', data.code], ['lockfileVersion', data.lockfileVersion], ['lockfileHash', data.lockfileHash], ['checkedAt', data.checkedAt]]) {
+        if (value !== undefined && value !== null) add(`${key}: ${safe(value)}`);
+      }
+      add('package-lock.json과 설치된 node_modules의 메타데이터를 대조한 결과입니다. 조회 결과가 없다는 것만으로 패키지나 앱 전체가 안전하다고 보장할 수 없습니다.', 'muted');
+
+      const packages = Array.isArray(data.packages) ? data.packages : [];
+      if (!packages.length) add('표시할 패키지 조회 결과가 없습니다. 취약점이 없다는 뜻이 아닙니다.');
+      for (const item of packages) {
+        const row = document.createElement('div');
+        row.setAttribute('data-student-package-name', item.name);
+        row.setAttribute('data-student-package-version', item.version);
+        const vulnerabilities = Array.isArray(item.vulnerabilities) ? item.vulnerabilities : [];
+        let state = Object.hasOwn(PACKAGE_STATUS, item.status) ? PACKAGE_STATUS[item.status] : '조회 상태 확인 불가';
+        if (item.status === 'unverifiable' && vulnerabilities.length) state = '일부 확인·전체 조회 확인 불가';
+        row.append(textElement('h4', `${safe(item.name)} ${safe(item.version)}`));
+        add(`name: ${safe(item.name)}`, undefined, row);
+        add(`version(설치된 정확한 버전): ${safe(item.version)}`, undefined, row);
+        add(`status: ${state} (${safe(item.status)})`, item.status === 'none_found' ? 'state' : 'state state-warn', row);
+        add(`source: ${safe(item.source)}`, undefined, row);
+        add(`checkedAt: ${safe(item.checkedAt)}`, undefined, row);
+        for (const found of vulnerabilities) add(`취약점 id: ${safe(found.id)} · modified(수정 시각): ${safe(found.modified)}`, undefined, row);
+        root.append(row);
+      }
+      return root;
+    },
     renderAiConnection({ status, mode, data, error, checkedAt }) {
       const root = document.createElement('div');
       const add = (text, className) => root.append(textElement('p', text, className));
