@@ -10,7 +10,7 @@ const SESSION_STATUS = { active: '활성', expired: '만료', revoked: '철회�
 function statusLine(title, labels, status) {
   const known = Object.hasOwn(labels, status);
   const value = known ? status : 'unknown';
-  const warn = value !== 'compliant' && value !== 'active';
+  const warn = !['compliant', 'active', 'allowed'].includes(value);
   return textElement('p', `${title}: ${labels[value]} (${value})`, warn ? 'state state-error' : undefined);
 }
 
@@ -78,6 +78,96 @@ const DECISION_TEXT = {
   unknown: ['판정 확인 불가', '판정을 확인할 수 없으므로 접근이 허용된 것으로 보지 마세요.'],
 };
 
+const KIND_TEXT = { access: '접속 기록', xdr: 'XDR 경보' };
+const ACCESS_STATUS = { allowed: '허용됨', denied: '거부됨', unknown: '확인 불가' };
+
+const appText = (appId) => appId || '앱 확인 불가';
+
+// 접근 가능한 이름이 정해진 선택 상자. 전체는 all, 나머지는 받은 원래 값이다.
+function filterSelect(name, values, describe) {
+  const label = document.createElement('label');
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', name);
+  for (const value of ['all', ...new Set(values)]) {
+    const option = textElement('option', value === 'all' ? '전체' : describe(value));
+    option.value = value;
+    select.append(option);
+  }
+  select.value = 'all';
+  label.append(textElement('span', `${name} `), select);
+  return { label, select };
+}
+
+function textRows(title, rows) {
+  const block = document.createElement('div');
+  block.append(textElement('h4', title), listBlock(rows, `${title} 없음`, (row) => textElement('p', `${row.id}: ${row.text}`)));
+  return block;
+}
+
+// 선택한 기록 하나의 상세. 조치 버튼은 만들지 않는다.
+function eventDetail(event) {
+  const detail = document.createElement('div');
+  detail.setAttribute('data-student-event-detail', event.id);
+  detail.append(
+    textElement('p', `상세 사건 ID: ${event.id}`),
+    textElement('p', `상세 앱 ID: ${appText(event.appId)}`),
+    textRows('근거 (evidence)', event.evidence),
+    textRows('규칙 (rules)', event.rules),
+    statusLine('접속 상태', ACCESS_STATUS, event.state.access),
+    statusLine('세션 상태', SESSION_STATUS, event.state.session),
+    statusLine('기기 보안 상태', DEVICE_STATUS, event.state.device),
+  );
+  return detail;
+}
+
+function eventList(events) {
+  // 받은 배열은 그대로 두고 복사본을 최신순으로 정렬한다.
+  const sorted = [...events].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const kind = filterSelect('기록 종류', sorted.map((e) => e.kind), (v) => `${KIND_TEXT[v] || '확인 불가'} (${v})`);
+  const app = filterSelect('업무 앱', sorted.map((e) => e.appId).filter(Boolean), (v) => v);
+  const access = filterSelect('접속 상태', sorted.map((e) => e.state.access), (v) => `${ACCESS_STATUS[v] || '확인 불가'} (${v})`);
+  const count = textElement('p', '');
+  const list = document.createElement('ul');
+  // 선택은 이 화면 안에만 둔다. 새 자료나 필터 변경으로 다시 그리면 초기화된다.
+  let selected = null;
+
+  function draw() {
+    selected = null;
+    const shown = sorted.filter((e) => (kind.select.value === 'all' || e.kind === kind.select.value)
+      && (app.select.value === 'all' || e.appId === app.select.value)
+      && (access.select.value === 'all' || e.state.access === access.select.value));
+    count.textContent = shown.length === 0
+      ? `필터 조건에 맞는 기록이 없습니다. (표시 0건 / 받은 기록 ${sorted.length}건)`
+      : `표시 ${shown.length}건 / 받은 기록 ${sorted.length}건`;
+    list.replaceChildren(...shown.map((event) => {
+      const row = document.createElement('li');
+      row.setAttribute('data-student-event-id', event.id);
+      row.append(
+        textElement('p', `사건 ID: ${event.id}`),
+        textElement('p', `시각: ${event.at}`),
+        textElement('p', `종류: ${KIND_TEXT[event.kind] || '확인 불가'} (${event.kind})`),
+        textElement('p', `앱: ${appText(event.appId)}`),
+        textElement('p', `요약: ${event.summary}`),
+      );
+      const button = textElement('button', `${event.id} 상세`, 'btn');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        selected?.remove();
+        selected = eventDetail(event);
+        row.append(selected);
+      });
+      row.append(button);
+      return row;
+    }));
+  }
+
+  for (const { select } of [kind, app, access]) select.addEventListener('change', draw);
+  draw();
+  const root = document.createElement('div');
+  root.append(kind.label, app.label, access.label, count, list);
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity({ me, devices, sessions }) {
@@ -128,7 +218,25 @@ export function createStudentView() {
       }
       return root;
     },
-    renderEvents() { return '학생 구현 대기: 본인 접속·XDR 기록을 연결하세요.'; },
+    renderEvents({ status, mode, data, error }) {
+      const root = document.createElement('div');
+      const add = (text, className) => root.append(textElement('p', text, className));
+      if (Object.hasOwn(MODE_NOTES, mode)) add(MODE_NOTES[mode], 'muted');
+
+      if (status === 'loading') {
+        add('불러오는 중', 'state state-loading');
+      } else if (status === 'error') {
+        add(`기록을 불러오지 못했습니다: ${error?.message || '서버가 오류 내용을 제공하지 않았습니다.'}`, 'state state-error');
+        if (!CONNECTION_CODES.includes(error?.code)) add('기록 확인 불가', 'state state-error');
+      } else if (status !== 'ok' || !Array.isArray(data)) {
+        add('기록 확인 불가', 'state state-error');
+      } else if (data.length === 0) {
+        add('표시할 기록이 없습니다');
+      } else {
+        root.append(eventList(data));
+      }
+      return root;
+    },
     renderStatus() { return '학생 구현 대기: 기기·세션·알림과 연결 점검 상태를 구분하세요.'; },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
     renderAiConnection() { return '학생 구현 대기: 모델 응답 점검과 실제 사건 설명을 구분하고 AI 오류·취소·수동 복구를 안내하세요.'; },
