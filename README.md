@@ -53,3 +53,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1
 ```
 
 브라우저에서 `http://127.0.0.1:5189/`를 엽니다. 끄기·다시 켜기·오류 확인은 [학생 실행 설명서](on-client/docs/STUDENT_RUNBOOK.md)를 봅니다.
+
+## 재현 기록과 데이터 보존
+
+새 폴더에서 실행한 결과, 데이터 보존·백업·복원 방법과 제한, 버전 기록은 [재현 기록](on-client/docs/STUDENT_REPRODUCTION.md)에 적었습니다.
