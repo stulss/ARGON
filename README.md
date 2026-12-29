@@ -61,3 +61,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1
 ## 재현 기록과 데이터 보존
 
 새 폴더에서 실행한 결과, 데이터 보존·백업·복원 방법과 제한, 버전 기록은 [재현 기록](on-client/docs/STUDENT_REPRODUCTION.md)에 적었습니다.
+
+## 시연
+
+제공 기능과 학생 기능의 구분, 시연 순서, 한계, 확인한 근거는 [시연과 정리](on-client/docs/STUDENT_DEMO.md)에 적었습니다.
